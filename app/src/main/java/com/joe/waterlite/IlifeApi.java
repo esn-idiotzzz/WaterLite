@@ -74,6 +74,29 @@ class IlifeApi {
     Result devices(String token) throws Exception { return request("GET","/ui/app/master",null,token,"1,1"); }
     Result wallet(String token) throws Exception { return request("GET","/acc/wallet/owner",null,token,"1,1"); }
     Result status(String token,String id) throws Exception { return request("GET","/ui/app/dev/status?did="+enc(id)+"&more=true&promo=false",null,token,"1,1"); }
-    Result control(String token,String id,boolean start) throws Exception { return request("GET",start?"/dev/start?did="+enc(id)+"&upgrade=true&ptype=91&rcp=false":"/dev/end?did="+enc(id)+"&rcp=false",null,token,"1,1"); }
+    Result control(String token,String id,boolean start) throws Exception { return request("GET",start?"/dev/start?did="+enc(id)+"&upgrade=true&ptype=91&rcp=false&cnt=1&args=":"/dev/end?did="+enc(id)+"&rcp=false",null,token,"1,1"); }
+    Result startOnce(String token,String id,int ptype) throws Exception { return request("GET","/dev/start?did="+enc(id)+"&upgrade=true&ptype="+ptype+"&rcp=false&cnt=1&args=",null,token,"1,1"); }
+    static final class StartReport {
+        Result result;Exception error;boolean connectionFailure;
+        final java.util.List<String> attempts=new java.util.ArrayList<>();
+        boolean shouldShowLog(){if(connectionFailure||error!=null||result==null)return true;return !terminalStartCode(result.code);}
+    }
+    static boolean terminalStartCode(int code){return code==-99||code==-21||code==-88||code==-87||code==-52||code==-20||code==-19||code==-82;}
+    StartReport start(String token,String id){
+        StartReport report=new StartReport();
+        for(int ptype:new int[]{91,21}){
+            try{
+                Result r=startOnce(token,id,ptype);report.result=r;
+                report.attempts.add("ptype="+ptype+" code="+r.code+" msg="+(r.message.isEmpty()?"(空)":r.message));
+                if(r.ok())return report;
+                if(r.expired())break;
+            }catch(Exception e){
+                report.error=e;report.connectionFailure=true;
+                report.attempts.add("ptype="+ptype+" "+e.getClass().getSimpleName()+": "+(e.getMessage()==null?"(无信息)":e.getMessage()));
+                break;
+            }
+        }
+        return report;
+    }
     static int statusValue(Result r) throws Exception { r.require(); JSONObject device=r.data().optJSONObject("device"); JSONObject gene=device==null?null:device.optJSONObject("gene"); if(gene==null || !gene.has("status"))throw new Exception("没有取得设备状态，请稍后刷新"); return gene.getInt("status"); }
 }

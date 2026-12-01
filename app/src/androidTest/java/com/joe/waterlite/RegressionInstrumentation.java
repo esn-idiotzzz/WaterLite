@@ -27,6 +27,7 @@ public class RegressionInstrumentation extends Instrumentation {
             Store persisted=new Store(getTargetContext());
             if(mode.equals("updates")){UpdateClient.Release latest=new UpdateClient().latest();check(latest!=null,"Public update metadata includes stable release with APK");check(latest.url.startsWith("https://github.com/esn-idiotzzz/WaterLite/releases/tag/"),"Update metadata uses current account URL");} else if(mode.equals("seed")){persisted.login("18800000000","cold-fixture-token");Device d=new Device("12345678","cold fixture");d.running=true;d.ownStart=System.currentTimeMillis()-30000;persisted.devices("18800000000",Collections.singletonList(d));persisted.wallet("18800000000","测试钱包 ¥12.34");Thread.sleep(200);}
             else if(mode.equals("startup")){persisted.login("18800000000","startup-fixture-token");Device a=new Device("12345678","宿舍楼 · 一层");a.status=99;a.pinned=true;Device b=new Device("87654321","图书馆 · 二层");b.status=99;persisted.devices("18800000000",Arrays.asList(a,b));persisted.wallet("18800000000","测试钱包 ¥12.34");startupMock=new MockApi();Intent launch=new Intent(getTargetContext(),MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);activity=(MainActivity)startActivitySync(launch);check(!booleanField("refreshing"),"Startup sync never enters refresh mode");check(findText("正在刷新…")==null,"Startup does not show refresh text");screenshot("startup-0.png");Thread.sleep(180);screenshot("startup-1.png");awaitStartup();check(findText("正在刷新…")==null&&activity.message.isEmpty(),"Startup sync stays silent");check(activity.devices.size()==2,"Startup sync keeps cached devices");check(startupMock.statusReads>=2,"Startup sync refreshes each device status");check("测试钱包 ¥12.34".equals(new Store(getTargetContext()).wallet("18800000000")),"Startup sync persists wallet summary");screenshot("startup-final.png");}
+            else if(mode.equals("dialog")){persisted.login("18800000000","dialog-fixture-token");Device a=new Device("12345678","宿舍楼 · 一层");a.status=99;persisted.devices("18800000000",Collections.singletonList(a));persisted.wallet("18800000000","测试钱包 ¥12.34");startupMock=new MockApi();startupMock.startCode=-1;startupMock.startCode21=-1;Intent launch=new Intent(getTargetContext(),MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);activity=(MainActivity)startActivitySync(launch);awaitStartup();runOnMainSync(()->find(activity.getWindow().getDecorView(),"开始出水",false).performClick());awaitJob();Thread.sleep(400);check(dialogText("无法启动饮水机")!=null&&dialogText("复制日志")!=null,"Unreachable dispenser shows copyable diagnostic log");screenshot("qa-start-error.png");clickDialogText("复制日志");final String[] copied={""};runOnMainSync(()->{ClipboardManager clipboard=(ClipboardManager)activity.getSystemService(android.content.Context.CLIPBOARD_SERVICE);ClipData clip=clipboard.getPrimaryClip();if(clip!=null&&clip.getItemCount()>0)copied[0]=clip.getItemAt(0).getText().toString();});check(copied[0].contains("轻饮水")&&copied[0].contains("/dev/start"),"Copy log places diagnostic text on the clipboard");}
             else {check(persisted.token().equals("cold-fixture-token"),"Encrypted session survives force-stop and process restart");startupMock=new MockApi();Intent launch=new Intent(getTargetContext(),MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);activity=(MainActivity)startActivitySync(launch);awaitStartup();check(!booleanField("refreshing")&&!activity.message.contains("正在刷新"),"Cold startup sync is silent");check(!activity.devices.get(0).canEnd()&&!activity.devices.get(0).restored,"Killed process resumes with idle hardware after first fresh status");check(startupMock.statusReads>=1,"Cold-start idle recovery does not wait five polling rounds");}
             result.putString("stream","PASS cold-process "+mode+" "+passed.size()+" checks\n"+String.join("\n",passed));finish(Activity.RESULT_OK,result);return;
         }
@@ -116,6 +117,20 @@ public class RegressionInstrumentation extends Instrumentation {
         mock.accountCode=0;runOnMainSync(()->{activity.token="new-fixture-token";activity.devices=store.devices(activity.phone);activity.showDevices();activity.refresh();});awaitJob();
         check(activity.devices.size()==1,"Deleted remote favorite does not return after sync");
         check(store.devices("19900000000").isEmpty(),"Device data isolated by phone account");
+        mock.startCode=-1;mock.startCode21=0;
+        runOnMainSync(()->find(activity.getWindow().getDecorView(),"开始出水",false).performClick());awaitJob();
+        check(activity.devices.get(0).canEnd()&&findText("停止出水")!=null,"Signature failure falls back to Alipay payment");
+        runOnMainSync(()->find(activity.getWindow().getDecorView(),"停止出水",false).performClick());awaitJob();
+        mock.startCode=-1;mock.startCode21=-1;
+        runOnMainSync(()->find(activity.getWindow().getDecorView(),"开始出水",false).performClick());awaitJob();waitForIdleSync();
+        Thread.sleep(350);
+        check(dialogText("无法启动饮水机")!=null&&dialogText("复制日志")!=null,"Unreachable dispenser shows copyable diagnostic log");
+        screenshot("qa-start-error.png");
+        clickDialogText("复制日志");
+        final String[] copied={""};
+        runOnMainSync(()->{ClipboardManager clipboard=(ClipboardManager)activity.getSystemService(android.content.Context.CLIPBOARD_SERVICE);ClipData clip=clipboard.getPrimaryClip();if(clip!=null&&clip.getItemCount()>0)copied[0]=clip.getItemAt(0).getText().toString();});
+        check(copied[0].contains("轻饮水")&&copied[0].contains("/dev/start"),"Copy log places diagnostic text on the clipboard");
+        mock.startCode=0;mock.startCode21=Integer.MIN_VALUE;
         verifyDisabledAnimations();
         verifyStableDeviceList();
         // Leave an explicitly labelled test scene for screenshot QA; no fixtures exist in the deliverable APK.
@@ -206,17 +221,27 @@ public class RegressionInstrumentation extends Instrumentation {
     private boolean booleanFieldOnMain(String name){boolean[] result={false};runOnMainSync(()->result[0]=booleanField(name));return result[0];}
     private int buttonColor(String label){int[] color={0};runOnMainSync(()->{android.graphics.drawable.RippleDrawable ripple=(android.graphics.drawable.RippleDrawable)find(activity.getWindow().getDecorView(),label,false).getBackground();color[0]=((android.graphics.drawable.GradientDrawable)ripple.getDrawable(0)).getColor().getDefaultColor();});return color[0];}
     private boolean accessibleText(String label){for(android.view.accessibility.AccessibilityWindowInfo window:getUiAutomation().getWindows()){android.view.accessibility.AccessibilityNodeInfo root=window.getRoot();if(root!=null)for(android.view.accessibility.AccessibilityNodeInfo n:root.findAccessibilityNodeInfosByText(label))if(n.getText()!=null&&label.contentEquals(n.getText()))return true;}return false;}
-    private void returnToActivity() throws Exception {try(android.os.ParcelFileDescriptor descriptor=getUiAutomation().executeShellCommand("am start -n com.joe.waterlite/.MainActivity --activity-reorder-to-front");java.io.InputStream stream=new android.os.ParcelFileDescriptor.AutoCloseInputStream(descriptor)){while(stream.read()!=-1){}}awaitCondition(()->booleanField("foreground"),3000);}
+    private void returnToActivity() throws Exception {
+        for(int attempt=0;attempt<3;attempt++){
+            shell("am start -n com.joe.waterlite/.MainActivity --activity-reorder-to-front");
+            for(int i=0;i<30;i++){if(booleanFieldOnMain("foreground"))return;Thread.sleep(100);}
+            shell("am start -n com.joe.waterlite/.MainActivity");
+            for(int i=0;i<30;i++){if(booleanFieldOnMain("foreground"))return;Thread.sleep(100);}
+        }
+        throw new AssertionError("Activity did not return to foreground");
+    }
     private void background() throws Exception {runOnMainSync(()->activity.moveTaskToBack(true));awaitCondition(()->!booleanField("foreground"),3000);}
     private void backgroundAndReturn() throws Exception {background();returnToActivity();}
     private void awaitCondition(BooleanSupplier condition,long timeout) throws Exception {long end=SystemClock.uptimeMillis()+timeout;while(SystemClock.uptimeMillis()<end){boolean[] ready={false};runOnMainSync(()->ready[0]=condition.getAsBoolean());if(ready[0])return;Thread.sleep(30);}throw new AssertionError("Automatic state transition timeout");}
     private void screenshot(String name) throws Exception {android.graphics.Bitmap b=getUiAutomation().takeScreenshot();if(b!=null)try(java.io.FileOutputStream out=new java.io.FileOutputStream(new java.io.File(getTargetContext().getExternalFilesDir(null),name))){b.compress(android.graphics.Bitmap.CompressFormat.PNG,100,out);}}
     private void clickDialog(String label) throws Exception {for(int i=0;i<40;i++){for(android.view.accessibility.AccessibilityWindowInfo window:getUiAutomation().getWindows()){android.view.accessibility.AccessibilityNodeInfo root=window.getRoot();if(root!=null)for(android.view.accessibility.AccessibilityNodeInfo n:root.findAccessibilityNodeInfosByText(label)){if(n.getText()!=null&&label.contentEquals(n.getText())&&n.isClickable()){n.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK);Thread.sleep(100);return;}}}Thread.sleep(50);}throw new AssertionError("Dialog button not found: "+label);}
     private TextView findText(String s){final TextView[] out={null};runOnMainSync(()->out[0]=find(activity.getWindow().getDecorView(),s,false));return out[0];}
+    private TextView dialogText(String s){final TextView[] out={null};runOnMainSync(()->{Dialog d=(Dialog)objectField("startLogDialog");if(d!=null&&d.isShowing())out[0]=find(d.getWindow().getDecorView(),s,false);});return out[0];}
+    private void clickDialogText(String s){runOnMainSync(()->{Dialog d=(Dialog)objectField("startLogDialog");if(d!=null){TextView v=find(d.getWindow().getDecorView(),s,false);if(v!=null)v.performClick();}});}
     private boolean contains(String s){final TextView[] out={null};runOnMainSync(()->out[0]=find(activity.getWindow().getDecorView(),s,true));return out[0]!=null;}
     private TextView find(View v,String s,boolean partial){if(v instanceof TextView){String text=((TextView)v).getText().toString();if(partial?text.contains(s):text.equals(s))return (TextView)v;}if(v instanceof ViewGroup){ViewGroup group=(ViewGroup)v;for(int i=0;i<group.getChildCount();i++){TextView result=find(group.getChildAt(i),s,partial);if(result!=null)return result;}}return null;}
     private static class MockApi extends IlifeApi {
-        volatile int accountCode=0,accountReads=0,machineStatus=99,lagIdleReads=0,statusReads=0,startCode=0,stopCode=0;
+        volatile int accountCode=0,accountReads=0,machineStatus=99,lagIdleReads=0,statusReads=0,startCode=0,startCode21=Integer.MIN_VALUE,stopCode=0;
         volatile boolean transportFailure=false,statusFailure=false;boolean correctPlatform=true;int starts,ends;
         volatile CountDownLatch statusGate,statusEntered;
         @Override Result request(String method,String path,JSONObject body,String token,String platform) throws Exception {
@@ -231,7 +256,7 @@ public class RegressionInstrumentation extends Instrumentation {
             }
             else if(path.equals("/acc/wallet/owner"))response.put("data",new JSONObject().put("aw",new JSONObject().put("ep",new JSONObject().put("id","test").put("name","测试钱包")).put("total",12.34)));
             else if(path.startsWith("/acc/login?sign="))response.put("data",new JSONObject().put("al",new JSONObject().put("token","new-fixture-token")));
-            else if(path.startsWith("/dev/start")){starts++;response.put("code",startCode);if(startCode==0)machineStatus=0;}
+            else if(path.startsWith("/dev/start")){starts++;int code=path.contains("ptype=21")&&startCode21!=Integer.MIN_VALUE?startCode21:startCode;response.put("code",code);if(code==0)machineStatus=0;}
             else if(path.startsWith("/dev/end")){ends++;response.put("code",stopCode);if(stopCode==0)machineStatus=99;}
             return new Result(response);
         }

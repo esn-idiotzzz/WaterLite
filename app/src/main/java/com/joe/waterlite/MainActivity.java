@@ -31,6 +31,7 @@ public class MainActivity extends Activity {
     private boolean busy, foreground, loginPage;
     private boolean polling;
     private boolean syncing, startupSyncPending;
+    private IlifeApi.StartReport lastStartReport;
     private boolean resumeSync=true;
     private volatile int statusGeneration;
     private volatile Thread pollingThread;
@@ -59,7 +60,7 @@ public class MainActivity extends Activity {
     private AlertDialog updateDialog;
     private void checkUpdate(){
         if(checkingUpdate)return;checkingUpdate=true;
-        updateWorker.execute(()->{UpdateClient.Release found=null;try{found=new UpdateClient().latest();}catch(Exception ignored){}final UpdateClient.Release release=found;handler.post(()->{checkingUpdate=false;if(isDestroyed())return;if(release!=null&&release.newerThan("1.3.1"))pendingUpdate=release;showUpdate();});});
+        updateWorker.execute(()->{UpdateClient.Release found=null;try{found=new UpdateClient().latest();}catch(Exception ignored){}final UpdateClient.Release release=found;handler.post(()->{checkingUpdate=false;if(isDestroyed())return;if(release!=null&&release.newerThan("1.3.2"))pendingUpdate=release;showUpdate();});});
     }
     private void showUpdate(){
         if(!foreground||busy||pendingUpdate==null||updateDialog!=null||pendingAddDialog!=null)return;
@@ -77,7 +78,7 @@ public class MainActivity extends Activity {
     private String captchaKey="";
     private boolean captchaReady;
     private long lastPoll;
-    private AlertDialog pendingAddDialog;
+    private AlertDialog pendingAddDialog,startLogDialog;
     private final Runnable startupSync=new Runnable(){ public void run(){
         if(!startupSyncPending||!foreground||loginPage)return;
         if(busy||syncing){handler.postDelayed(this,250);return;}
@@ -105,7 +106,7 @@ public class MainActivity extends Activity {
     @Override protected void onSaveInstanceState(Bundle state){super.onSaveInstanceState(state);if(loginPage){state.putString("inputPhone",phoneInput.getText().toString());state.putString("inputSms",smsInput.getText().toString());}}
     @Override protected void onResume(){super.onResume();foreground=true;checkUpdate();lastPoll=0;updateRefreshButton();handler.removeCallbacks(ticker);handler.post(ticker);if(startupSyncPending){handler.removeCallbacks(startupSync);handler.postDelayed(startupSync,220);}}
     @Override protected void onPause(){foreground=false;resumeSync=true;statusGeneration++;if(pollFuture!=null)pollFuture.cancel(true);api.cancelStatusRequests(pollingThread);polling=false;handler.removeCallbacks(ticker);handler.removeCallbacks(startupSync);cancelControlAnimations();updateDeviceViews();updateRefreshButton();for(Button b:controlButtons.values()){b.animate().cancel();b.setScaleX(1);b.setScaleY(1);}for(SwipeRow row:deviceRows.values())row.finishMotion();super.onPause();}
-    @Override protected void onDestroy(){generation++;captchaGeneration++;worker.shutdownNow();statusWorker.shutdownNow();updateWorker.shutdownNow();if(updateDialog!=null)updateDialog.dismiss();handler.removeCallbacksAndMessages(null);cancelControlAnimations();if(refreshAnimation!=null)refreshAnimation.cancel();super.onDestroy();}
+    @Override protected void onDestroy(){generation++;captchaGeneration++;worker.shutdownNow();statusWorker.shutdownNow();updateWorker.shutdownNow();if(updateDialog!=null)updateDialog.dismiss();if(startLogDialog!=null)startLogDialog.dismiss();handler.removeCallbacksAndMessages(null);cancelControlAnimations();if(refreshAnimation!=null)refreshAnimation.cancel();super.onDestroy();}
     int dp(float n){return (int)(getResources().getDisplayMetrics().density*n+.5f);}
     private TextView text(String s,int size,int color){TextView v=new TextView(this);v.setText(s);v.setTextSize(size);v.setTextColor(color);v.setFontFeatureSettings("kern");return v;}
     private LinearLayout column(){LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.VERTICAL);return l;}
@@ -263,7 +264,7 @@ public class MainActivity extends Activity {
         row.addView(content,new FrameLayout.LayoutParams(-1,-1));row.front=content;return row;
     }
     private int statusColor(Device d){return d.canEnd()?danger:d.status==-1?muted:accent;}
-    private void menu(View anchor){PopupMenu p=new PopupMenu(this,anchor);p.getMenu().add("手动添加");p.getMenu().add("关于");p.getMenu().add("退出登录");p.setOnMenuItemClickListener(i->{if(busy){setMessage("正在处理，请稍候。",true);return true;}switch(i.getTitle().toString()){case "手动添加":addDialog("");break;case "关于":new AlertDialog.Builder(this).setTitle("轻饮水 1.3.1").setMessage("仅保留慧生活798饮水功能。\n\n登录信息由 Android Keystore 加密保存在本机。相机仅用于扫码。\n\n删除只移除本应用快捷入口，不改变慧生活798的账号收藏。\n\n饮水接口改编自 abcde2333/NcepuJw，GPL-3.0；扫码使用 ZXing，Apache-2.0。\n\n服务端明确令登录凭证失效时，仍需短信重新验证。").setPositiveButton("知道了",null).show();break;case "退出登录":logout();}return true;});p.show();}
+    private void menu(View anchor){PopupMenu p=new PopupMenu(this,anchor);p.getMenu().add("手动添加");p.getMenu().add("关于");p.getMenu().add("退出登录");p.setOnMenuItemClickListener(i->{if(busy){setMessage("正在处理，请稍候。",true);return true;}switch(i.getTitle().toString()){case "手动添加":addDialog("");break;case "关于":new AlertDialog.Builder(this).setTitle("轻饮水 1.3.2").setMessage("仅保留慧生活798饮水功能。\n\n登录信息由 Android Keystore 加密保存在本机。相机仅用于扫码。\n\n删除只移除本应用快捷入口，不改变慧生活798的账号收藏。\n\n饮水接口改编自 abcde2333/NcepuJw，GPL-3.0；扫码使用 ZXing，Apache-2.0。\n\n服务端明确令登录凭证失效时，仍需短信重新验证。").setPositiveButton("知道了",null).show();break;case "退出登录":logout();}return true;});p.show();}
     private void logout(){if(hasActive()){setMessage("请先结束正在进行的接水。",true);return;}new AlertDialog.Builder(this).setTitle("退出登录？").setMessage("已添加的饮水机和置顶设置会保留。").setNegativeButton("取消",null).setPositiveButton("退出",(a,w)->{generation++;store.logout();token="";message="";showLogin();}).show();}
     private void remove(Device d){if(busy)return;operationVersion++;if(d.canEnd()){setMessage("请先停止这台设备的出水。",true);return;}new AlertDialog.Builder(this).setTitle("删除「"+d.name+"」？").setMessage("移除本应用快捷入口，之后可重新扫码添加。").setNegativeButton("取消",null).setPositiveButton("删除",(a,w)->{try{Set<String> ids=store.hidden(phone);ids.add(d.id);store.hidden(phone,ids);devices.remove(d);store.devices(phone,devices);showDevices();}catch(Exception e){setMessage(safeError(e),true);}}).show();}
     private void rename(Device d){operationVersion++;EditText input=field("设备名称",InputType.TYPE_CLASS_TEXT);input.setText(d.name);new AlertDialog.Builder(this).setTitle("修改名称").setView(input).setNegativeButton("取消",null).setPositiveButton("保存",(a,w)->{String name=input.getText().toString().trim();if(!name.isEmpty()){operationVersion++;d.name=name;save();showDevices();}}).show();}
@@ -335,11 +336,58 @@ public class MainActivity extends Activity {
         for(Device n:incoming){for(Device old:devices)if(old.id.equals(n.id)){n.pinned=old.pinned;if(!old.name.isEmpty())n.name=old.name;break;}}
     }
     private void control(Device d,boolean start){
-        if(busy)return;operationVersion++;final String t=token;final boolean wasRunning=d.running;final long previousStart=d.ownStart;
+        if(busy)return;operationVersion++;final String t=token;final boolean wasRunning=d.running;final long previousStart=d.ownStart;lastStartReport=null;
         d.running=start;d.ownStart=start?System.currentTimeMillis():0;d.idleChecks=0;d.status=start?0:99;
         setMessage(start?"正在开启设备…":"正在结束出水…",false);
-        job(()->{IlifeApi.Result r=api.control(t,d.id,start);r.require();return r;},r->{d.checkedAt=System.currentTimeMillis();lastPoll=SystemClock.elapsedRealtime();setMessage(start?"设备已启动，请接水。":"已结束出水",false);save();updateDeviceViews();},e->{if(e instanceof IlifeApi.ApiException){d.running=wasRunning;d.ownStart=previousStart;d.status=wasRunning?0:99;setMessage(safeError(e),false);}else{d.running=start||wasRunning;d.ownStart=d.running?System.currentTimeMillis():0;setMessage("操作结果尚未确认，正在自动检测；可用机身按钮停止出水。",false);}save();updateDeviceViews();});
+        job(()->{
+            if(start){IlifeApi.StartReport report=api.start(t,d.id);lastStartReport=report;if(report.error!=null)throw report.error;report.result.require();return report.result;}
+            IlifeApi.Result r=api.control(t,d.id,false);r.require();return r;
+        },r->{d.checkedAt=System.currentTimeMillis();lastPoll=SystemClock.elapsedRealtime();setMessage(start?"设备已启动，请接水。":"已结束出水",false);save();updateDeviceViews();},e->{
+            IlifeApi.StartReport report=start?lastStartReport:null;
+            if(e instanceof IlifeApi.ApiException){d.running=wasRunning;d.ownStart=previousStart;d.status=wasRunning?0:99;setMessage(safeError(e),false);}
+            else{d.running=start||wasRunning;d.ownStart=d.running?System.currentTimeMillis():0;setMessage("操作结果尚未确认，正在自动检测；可用机身按钮停止出水。",false);}
+            save();updateDeviceViews();
+            if(start&&report!=null&&report.shouldShowLog())showStartLog(d,report);
+        });
         updateDeviceViews();
+    }
+    private String versionName(){try{return getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(Exception e){return "1.3.2";}}
+    private String buildStartLog(Device d,IlifeApi.StartReport report){
+        StringBuilder b=new StringBuilder(640);
+        b.append("轻饮水 ").append(versionName()).append('\n');
+        b.append("时间: ").append(new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss",Locale.CHINA).format(new Date())).append('\n');
+        b.append("设备: ").append(d.name).append(" · ").append(d.id).append('\n');
+        b.append("动作: 启动出水\n");
+        b.append("客户端: Android ").append(Build.VERSION.RELEASE).append(" / SDK ").append(Build.VERSION.SDK_INT).append('\n');
+        b.append("机型: ").append(Build.MANUFACTURER).append(' ').append(Build.MODEL).append('\n');
+        b.append("接口: /dev/start ptype=91,21 cnt=1\n");
+        b.append("尝试:\n");
+        for(String attempt:report.attempts)b.append("  ").append(attempt).append('\n');
+        if(report.error!=null)b.append("异常: ").append(report.error.getClass().getName()).append(": ").append(report.error.getMessage()).append('\n');
+        b.append("说明: 请确认饮水机已通电并联网，水杯放好后重试。");
+        return b.toString();
+    }
+    private void showStartLog(Device d,IlifeApi.StartReport report){
+        if(isFinishing())return;
+        if(startLogDialog!=null)startLogDialog.dismiss();
+        String log=buildStartLog(d,report);
+        LinearLayout box=column();box.setPadding(dp(22),dp(10),dp(22),dp(4));
+        TextView intro=text("多次尝试仍未能连接饮水机。请检查设备电源和网络后重试；以下诊断信息可复制给开发者。",14,muted);
+        intro.setLineSpacing(dp(3),1f);box.addView(intro);gap(box,10);
+        TextView detail=text(log,12,ink);detail.setTypeface(Typeface.MONOSPACE);detail.setTextIsSelectable(true);detail.setLineSpacing(dp(2),1f);
+        detail.setPadding(dp(14),dp(12),dp(14),dp(12));detail.setBackground(shape(tint,12));
+        ScrollView scroll=new ScrollView(this);scroll.addView(detail);box.addView(scroll,new LinearLayout.LayoutParams(-1,dp(220)));
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("无法启动饮水机").setView(box).setNegativeButton("关闭",null).setPositiveButton("复制日志",(a,w)->copyLog(log)).create();
+        startLogDialog=dialog;dialog.setOnDismissListener(x->{if(startLogDialog==dialog)startLogDialog=null;});
+        Window window=dialog.getWindow();
+        if(window!=null){window.setBackgroundDrawable(shape(card,24));window.setDimAmount(.45f);window.setWindowAnimations(0);}
+        dialog.show();
+        if(window!=null)window.setLayout(Math.min(getResources().getDisplayMetrics().widthPixels-dp(40),dp(420)),ViewGroup.LayoutParams.WRAP_CONTENT);
+    }
+    private void copyLog(String log){
+        ClipboardManager clipboard=(ClipboardManager)getSystemService(CLIPBOARD_SERVICE);
+        clipboard.setPrimaryClip(ClipData.newPlainText("WaterLite 启动日志",log));
+        Toast.makeText(this,"诊断日志已复制",Toast.LENGTH_SHORT).show();
     }
     private void pollDevices(){
         final List<String> ids=new ArrayList<>();for(Device d:devices)ids.add(d.id);final String t=token;final int epoch=generation,revision=operationVersion,ticket=statusGeneration;final boolean reconcile=resumeSync;polling=true;
